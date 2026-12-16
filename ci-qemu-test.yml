@@ -34,14 +34,14 @@ qemu-ptest:
         bitbake -c testimage $image || failed="$failed $image"
       done
       # JUnit report for GitLab's Tests tab: one case per image test and per
-      # ptest package. resulttool copies the ptest logs into the XML as-is,
-      # so strip ANSI color codes and the other control characters that
-      # XML 1.0 does not allow, or GitLab cannot parse the report.
+      # ptest package. ci-junit-fixup.py strips the characters XML 1.0 does
+      # not allow and puts the image name into each classname, so GitLab
+      # keeps every image's results; see the script for details.
       mkdir -p testimage
       if [ -f oeqa-results/testresults.json ]; then
         resulttool junit oeqa-results/testresults.json -j testimage/junit.xml || true
         if [ -f testimage/junit.xml ]; then
-          sed -i 's/\x1b\[[0-9;]*[A-Za-z]//g; s/[\x00-\x08\x0b\x0c\x0e-\x1f]//g' testimage/junit.xml
+          python3 -I ../ci-junit-fixup.py testimage/junit.xml "$MACHINE" || true
         fi
       fi
       if [ -n "$failed" ]; then
