@@ -20,13 +20,39 @@ qemu-ptest:
     - echo 'PTEST_RUNNER_TIMEOUT = "1800"' >> conf/auto.conf
     # Keep the logs inside the checkout so they can be saved as artifacts.
     - echo 'TEST_LOG_DIR = "${TOPDIR}/testimage/${PN}"' >> conf/auto.conf
+    # TMPDIR persists between pipelines, so testresults.json in its log/oeqa
+    # would hold every earlier run too. Write this job's results into the
+    # build dir, which .bitbake-env removes at the start of every job.
+    - echo 'OEQA_JSON_RESULT_DIR = "${TOPDIR}/oeqa-results"' >> conf/auto.conf
     - cat conf/auto.conf
     - bitbake $TEST_IMAGES
-    # One at a time: testimage takes no lock for qemu targets.
-    - for image in $TEST_IMAGES; do bitbake -c testimage $image || exit 1; done
+    # One at a time: testimage takes no lock for qemu targets. Run every
+    # image even if one fails, so the report covers all of them.
+    - |
+      failed=""
+      for image in $TEST_IMAGES; do
+        bitbake -c testimage $image || failed="$failed $image"
+      done
+      # JUnit report for GitLab's Tests tab: one case per image test and per
+      # ptest package. ci-junit-fixup.py strips the characters XML 1.0 does
+      # not allow and puts the image name into each classname, so GitLab
+      # keeps every image's results; see the script for details.
+      mkdir -p testimage
+      if [ -f oeqa-results/testresults.json ]; then
+        resulttool junit oeqa-results/testresults.json -j testimage/junit.xml || true
+        if [ -f testimage/junit.xml ]; then
+          python3 -I ../ci-junit-fixup.py testimage/junit.xml "$MACHINE" || true
+        fi
+      fi
+      if [ -n "$failed" ]; then
+        echo "testimage failures in:$failed"
+        exit 1
+      fi
 
   artifacts:
     when: always
     expire_in: 1 month
     paths:
       - build/testimage/
+    reports:
+      junit: build/testimage/junit.xml
